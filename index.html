@@ -1,0 +1,101 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Cricket Retention System</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+:root{--bg:#f5f6f8;--fg:#1b1f24;--card:#fff;--line:#d9dde3;--acc:#0b6e4f;--mut:#667}
+@media(prefers-color-scheme:dark){:root{--bg:#14171b;--fg:#e8eaed;--card:#1e2227;--line:#333a42;--acc:#3ccf91;--mut:#9aa}}
+body{margin:0;font:14px system-ui,Arial,sans-serif;background:var(--bg);color:var(--fg)}
+header{display:flex;gap:12px;align-items:center;padding:10px 16px;background:var(--card);border-bottom:1px solid var(--line);flex-wrap:wrap}
+h1{font-size:17px;margin:0 auto 0 0}.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;margin:12px 16px}
+button,select,input{font:inherit;padding:5px 9px;border:1px solid var(--line);border-radius:5px;background:var(--card);color:var(--fg)}
+button{background:var(--acc);color:#fff;border:0;cursor:pointer}.wrap{overflow-x:auto}
+table{border-collapse:collapse;font-size:12px}td,th{border:1px solid var(--line);padding:3px 7px;white-space:nowrap}th{background:var(--bg)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:6px 0}.mut{color:var(--mut)}.hide{display:none}
+#modal{position:fixed;inset:0;background:#0008;display:flex;align-items:center;justify-content:center}#modal>div{max-height:80vh;overflow:auto}
+</style></head><body>
+<div id="login" class="card" style="max-width:320px;margin:60px auto"><h1>Spacetel Wellbeing Study Login</h1>
+<div class="row"><input id="lu" placeholder="Username"></div><div class="row"><input id="lp" type="password" placeholder="Password"></div>
+<button onclick="login()">Log in</button> <span id="le" class="mut"></span></div>
+<div id="app" class="hide"><header><h1>Retention Study</h1><select id="msel" onchange="openMonth(this.value)"></select>
+<button onclick="exportX()">Export Excel</button><button onclick="localStorage.clear();location.reload()">Log out</button></header>
+<div id="admin" class="card hide"><b>Admin</b>
+<div class="row">Active month: <b id="act"></b> | Open new month <input id="nm" type="month"><button onclick="newMonth()">Open</button><button onclick="archive()">Archive active</button></div>
+<div class="row">Raw data (once per month): <input type="file" id="raw" accept=".xlsx,.xls,.csv" onchange="upRaw(this)"></div>
+<div class="row">Suspend/Cancel report(s): <input type="file" id="sc" multiple accept=".xlsx,.xls,.csv" onchange="upSC(this)"><button onclick="undo()">Remove last status column</button></div>
+<div id="users"></div><span id="msg" class="mut"></span></div>
+<div class="card"><div class="row" style="align-items:flex-start;gap:24px"><div class="wrap" id="calc"></div><div class="wrap" id="sum"></div></div></div>
+<div class="card"><div class="row">Region <select id="fr" onchange="draw()"></select> Status <select id="fs" onchange="draw()"></select>
+Sort <select id="so" onchange="draw()"><option value="">Default</option><option value="sd">Suspended date</option><option value="sa">Suspension age</option></select><span id="cnt" class="mut"></span></div>
+<div class="wrap" id="tbl"></div><h3>Cancelled within 30 days — excluded from study</h3><div class="wrap" id="early"></div></div></div>
+<script>
+const S=["Pure Active","Active by Customer","Active by us","Safe Suspended","Suspended","Safe Cancelled","Cancelled"];
+let T=localStorage.t,R=localStorage.r,C,M,D;const $=i=>document.getElementById(i);
+async function api(a,o={}){const r=await fetch("/api",{method:"POST",body:JSON.stringify({a,t:T,...o})});const j=await r.json();if(j.error)throw alert(j.error),j;return j}
+async function login(){try{const j=await api("login",{u:lu.value,p:lp.value});localStorage.t=T=j.token;localStorage.r=R=j.role;start()}catch(e){}}
+async function start(){login_.className="hide";$("app").className="";C=await api("cfg");if(R=="admin")$("admin").className="card";
+ const ms=[...C.archived];if(C.active)ms.unshift(C.active);$("msel").innerHTML=ms.map(m=>`<option>${m}</option>`).join("");if(R=="admin")adminUI();if(ms[0])openMonth(ms[0])}
+const login_=$("login");if(T)start();
+async function openMonth(m){M=m;D=await api("month",{m});D.rows.forEach(r=>r.r=C.map[r.i]||r.r);filters();draw()}
+const save=()=>api("savemonth",{m:M,data:D}),saveC=()=>api("setcfg",{cfg:C});
+const iso=d=>{if(d instanceof Date)return new Date(d.getTime()-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);const m=String(d).trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);return m?m[3]+"-"+m[1].padStart(2,"0")+"-"+m[2].padStart(2,"0"):d?String(d).slice(0,10):""};
+const days=(a,b)=>Math.round((new Date(a)-new Date(b))/864e5);
+async function readF(f){const wb=XLSX.read(await f.arrayBuffer(),{cellDates:true}),a=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,defval:""});
+ const hi=Math.max(0,a.findIndex(r=>r.some(v=>/^(BAN|Invoiced At)$/i.test(String(v).trim())))),h=a[hi].map(v=>String(v).trim());
+ return a.slice(hi+1).filter(r=>r.some(v=>v!=="")).map(r=>Object.fromEntries(h.map((k,i)=>[k,r[i]])))}
+function adminUI(){$("act").textContent=C.active||"none";$("users").innerHTML=Object.entries(C.users).map(([u,o])=>`<div class="row"><b>${u}</b> password <input value="${o.pw}" onchange="C.users['${u}'].pw=this.value;saveC()"> regions: ${C.regions.map(g=>`<label><input type=checkbox ${o.regions.includes(g)?"checked":""} onchange="tog('${u}','${g}',this.checked)">${g}</label>`).join(" ")}</div>`).join("")}
+function tog(u,g,c){const a=C.users[u].regions;c?a.push(g):a.splice(a.indexOf(g),1);saveC()}
+async function newMonth(){if(!nm.value)return;if(C.active&&!C.archived.includes(C.active))C.archived.unshift(C.active);C.active=nm.value;await saveC();await api("savemonth",{m:nm.value,data:{rows:[],cols:[]}});start()}
+async function archive(){if(!C.active||!confirm("Archive "+C.active+"?"))return;C.archived.unshift(C.active);C.active=null;await saveC();start()}
+async function upRaw(inp){if(M!=C.active)return alert("Select the active month first");const rows=(await readF(inp.files[0])).map(x=>{const l=String(x["Invoiced At"]).trim();return{i:l.split(":")[0].trim(),l,d:iso(x["Sold On"]),b:String(x["Contract #"]),c:String(x["Tracking #"]),q:x["Unit Rebate"],s:[]}}).filter(r=>r.i);
+ const unk=[...new Map(rows.filter(r=>!C.map[r.i]).map(r=>[r.i,r.l])).entries()];
+ const fin=async()=>{rows.forEach(r=>r.r=C.map[r.i]);rows.sort((a,b)=>(a.b+a.c).localeCompare(b.b+b.c));D={rows,cols:[]};await save();msg.textContent=rows.length+" activations loaded";inp.value="";openMonth(M)};
+ if(!unk.length)return fin();const m=document.createElement("div");m.id="modal";
+ m.innerHTML=`<div class="card"><b>Assign regions to new stores</b>${unk.map(([i,l])=>`<div class="row">${l} <select data-i="${i}">${C.regions.map(g=>`<option>${g}</option>`)}</select></div>`).join("")}<div class="row">New region name (optional): <input id="ng"><button id="ok">Confirm</button></div></div>`;
+ document.body.append(m);m.querySelector("#ok").onclick=async()=>{const ng=$("ng").value.trim();if(ng&&!C.regions.includes(ng))C.regions.push(ng);m.querySelectorAll("select").forEach(s=>C.map[s.dataset.i]=s.value);await saveC();m.remove();fin()}}
+function stat(r,x,prev){let n;r.sd=r.sa="";const t=(x&&x.st||"").toLowerCase();
+ if(!t||!/cancel|susp/.test(t))n=/Suspended/.test(prev)?"Active by Customer":prev&&prev!="Pure Active"&&!/Cancel/.test(prev)?prev:"Pure Active";
+ else if(/move/.test(t))n="Safe Cancelled";
+ else if(/cancel/.test(t)){const a=days(x.dt,r.d);if(a<=30&&!/Cancel/.test(prev||""))return"EARLY";n=a>=96?"Safe Cancelled":"Cancelled"}
+ else{r.sd=x.dt;r.sa=days(x.dt,r.d)+59;n=r.sa>=96?"Safe Suspended":"Suspended"}
+ if(prev=="Cancelled")return prev;if(prev=="Safe Cancelled"&&n!="Cancelled")return prev;return n}
+async function upSC(inp){if(M!=C.active)return alert("Select the active month first");if(!D.rows.length)return alert("Upload raw data first");
+ for(const f of inp.files){const a=await readF(f),h=Object.keys(a[0]||{}),fk=re=>h.find(k=>re.test(k));
+  const kb=fk(/^ban|account.?(no|num|#)|ban$/i),kc=fk(/^(ctn|mdn|phone)$/i)||fk(/ctn|mdn|subscriber|phone|mobile/i),kd=fk(/status.?change|change.?date/i),ks=h.find(k=>/status/i.test(k)&&k!=kd);
+  if(!kb||!kc||!kd)return alert(f.name+": need BAN, CTN and Date of Status Change columns. Found: "+h.join(", "));
+  const mp={};let mx="";a.forEach(x=>{const dt=iso(x[kd]);if(dt>mx)mx=dt;mp[String(x[kb]).trim()+"-"+String(x[kc]).trim()]={st:ks?String(x[ks]):"",dt}});
+  const lab=new Date(mx+"T00:00").toLocaleDateString("en-US",{day:"numeric",month:"short"}).toUpperCase();D.cols.push({label:lab,date:mx});
+  D.rows.forEach(r=>{if(r.e)return r.s.push("Removed");const v=stat(r,mp[r.b+"-"+r.c],r.s[r.s.length-1]);if(v=="EARLY"){r.e=1;r.ed=mp[r.b+"-"+r.c].dt;r.s.push("Removed")}else r.s.push(v)})}
+ await save();msg.textContent="Status updated";inp.value="";openMonth(M)}
+async function undo(){if(!D.cols.length||!confirm("Remove column "+D.cols.at(-1).label+"?"))return;D.cols.pop();D.rows.forEach(r=>{r.s.pop();if(r.e&&!r.s.includes("Removed")){delete r.e;delete r.ed}});await save();draw()}
+function filters(){const g=[...new Set(D.rows.map(r=>r.r))].sort();fr.innerHTML="<option value=''>All</option>"+g.map(x=>`<option>${x}</option>`).join("");fs.innerHTML="<option value=''>All</option>"+S.map(x=>`<option>${x}</option>`).join("")}
+const last=r=>r.s.length?r.s[r.s.length-1]:"Pure Active";
+function counts(rows){const st=rows.filter(r=>!r.e),cols=D.cols.map((c,j)=>S.map(s=>st.filter(r=>r.s[j]==s).length));if(!cols.length)cols.push(S.map(s=>s=="Pure Active"?st.length:0));return cols}
+const pct=(a,n)=>(a.slice(0,n).reduce((x,y)=>x+y,0)/(a.reduce((x,y)=>x+y,0)||1)*100).toFixed(2)+"%";
+function draw(){const rows=D.rows.filter(r=>(!fr.value||r.r==fr.value)),cs=counts(rows),L=cs.at(-1),all=[...L];all[6]+=all[4];all[4]=0;
+ sum.innerHTML=`<table><tr><th>Status</th>${(D.cols.length?D.cols:[{label:"—"}]).map(c=>`<th>${c.label}</th>`).join("")}<th>All Suspend Cancel</th></tr>`+S.map((s,i)=>`<tr><td>${s}</td>${cs.map(c=>`<td>${c[i]}</td>`).join("")}<td>${all[i]}</td></tr>`).join("")+`<tr><th>Total</th>${cs.map(c=>`<th>${c.reduce((a,b)=>a+b,0)}</th>`).join("")}<th>${all.reduce((a,b)=>a+b,0)}</th></tr><tr><th>Retention %</th>${cs.map(c=>`<th>${pct(c,6)}</th>`).join("")}<th>${pct(all,6)}</th></tr></table>`;
+ window.L=L;calcDraw();let v=rows.filter(r=>!r.e&&(!fs.value||last(r)==fs.value));
+ if(so.value)v=[...v].filter(r=>r[so.value]!=="").sort((a,b)=>so.value=="sa"?b.sa-a.sa:a.sd.localeCompare(b.sd));
+ cnt.textContent=v.length+" rows"+(v.length>1000?" (showing first 1000; export for all)":"");
+ const hd=`<tr><th>ID</th><th>Region</th><th>Location</th><th>Act Date</th><th>BAN</th><th>CTN</th><th>RRC</th>${D.cols.map(c=>`<th>${c.label}</th>`).join("")}<th>Suspended Date</th><th>Suspension Age</th></tr>`;
+ const tr=r=>`<tr><td>${r.i}</td><td>${r.r}</td><td>${r.l}</td><td>${r.d}</td><td>${r.b}</td><td>${r.c}</td><td>${r.q}</td>${r.s.map(x=>`<td>${x}</td>`).join("")}<td>${r.sd||""}</td><td>${r.sa||""}</td></tr>`;
+ tbl.innerHTML=`<table>${hd}${v.slice(0,1000).map(tr).join("")}</table>`;
+ early.innerHTML=`<table><tr><th>ID</th><th>Region</th><th>Location</th><th>Act Date</th><th>BAN</th><th>CTN</th><th>RRC</th><th>Cancel Date</th><th>Cancel Age</th></tr>${rows.filter(r=>r.e).map(r=>`<tr><td>${r.i}</td><td>${r.r}</td><td>${r.l}</td><td>${r.d}</td><td>${r.b}</td><td>${r.c}</td><td>${r.q}</td><td>${r.ed}</td><td>${days(r.ed,r.d)}</td></tr>`).join("")}</table>`}
+function calcDraw(){const sv=+($("sv")||{}).value||0,B=L,Dv=[B[0],B[1],B[2],B[3],sv,B[5],B[4]+B[6]-sv];
+ calc.innerHTML=`<table><tr><th colspan=4>CALCULATOR</th></tr><tr><th></th><th>CURRENT RET</th><th>INPUT HOW MANY YOU WANT TO SAVE</th><th>RESULT</th></tr><tr><th>TOTAL ACTS</th><td>${B.reduce((a,b)=>a+b,0)}</td><td></td><td>${Dv.reduce((a,b)=>a+b,0)}</td></tr>`+S.map((s,i)=>`<tr><td>${s}</td><td>${B[i]}</td><td>${i==4?`<input id=sv type=number min=0 max=${B[4]} value=${sv} style="width:70px" oninput="calcDraw()">`:""}</td><td>${Dv[i]}</td></tr>`).join("")+`<tr><th></th><th>${pct(B,6)}</th><td></td><th>${pct(Dv,6)}</th></tr></table>`;if(sv)$("sv").focus()}
+function exportX(){const st=D.rows.filter(r=>!r.e&&(!fr.value||r.r==fr.value)),n=st.length,e=13+n-1,cl=c=>XLSX.utils.encode_col(c),k=D.cols.length,N=8+k,ws={};
+ const set=(a,v)=>ws[a]=typeof v=="string"&&v[0]=="="?{t:"n",f:v.slice(1)}:{t:typeof v=="number"?"n":"s",v};const L2=counts(st).at(-1);
+ set("B1","CALCULATOR");set(cl(N)+"1","All Suspend Cancel");["CURRENT RET","INPUT HOW MANY YOU WANT TO SAVE","RESULT","Condition"].forEach((v,i)=>set(cl(1+i)+"2",v));set("H2","Status");
+ const cond=["never suspended","suspended but customer paid the bill","suspended but we paid the bill","suspended but cancels after 96 days","Needs a payment","Cancelled but safe","account is canceled"];
+ set("A3","TOTAL ACTS");set("B3","=SUM(B4:B10)");set("D3","=SUM(D4:D10)");set("C7",0);
+ S.forEach((s,i)=>{const r=4+i,h=3+i;set("A"+r,s);set("B"+r,L2[i]);set("D"+r,i==4?"=C7":i==6?"=B8+B10-C7":"=B"+r);set("E"+h,cond[i]);set("H"+h,s);
+  for(let j=0;j<k;j++)set(cl(8+j)+h,`=COUNTIFS(${cl(8+j)}$13:${cl(8+j)}$${e},$H${h})`);set(cl(N)+h,i==4?0:i==6?L2[4]+L2[6]:L2[i])});
+ set("B11","=SUM(B4:B9)/SUM(B4:B10)");set("D11","=SUM(D4:D9)/SUM(D4:D10)");set("H10","Retention %");
+ for(let j=0;j<=k;j++){const c=cl(8+j);if(j<k)set(c+"2",`=SUM(${c}3:${c}9)`),set(c+"11",D.cols[j].label);else set(c+"2",`=SUM(${c}3:${c}9)`);set(c+"10",`=SUM(${c}3:${c}8)/SUM(${c}3:${c}9)`);ws[c+"10"].z="0.00%"}
+ ws.B11.z=ws.D11.z="0.00%";["ID","Region","Location","Act Date","BAN","CTN","RRC"].forEach((v,i)=>set(cl(1+i)+"12",v));D.cols.forEach((c,j)=>set(cl(8+j)+"12","Status"));
+ const put=(r,row)=>row.forEach((v,i)=>v!==""&&v!=null&&set(cl(1+i)+r,v));
+ st.forEach((x,i)=>put(13+i,[+x.i||x.i,x.r,x.l,x.d,x.b,x.c,x.q,...x.s]));
+ const ex=D.rows.filter(r=>r.e&&(!fr.value||r.r==fr.value));put(e+3,["Cancelled within 30 days — excluded from study"]);put(e+4,["ID","Region","Location","Act Date","BAN","CTN","RRC","Cancel Date","Cancel Age"]);
+ ex.forEach((x,i)=>put(e+5+i,[+x.i||x.i,x.r,x.l,x.d,x.b,x.c,x.q,x.ed,days(x.ed,x.d)]));
+ ws["!ref"]="A1:"+cl(Math.max(N,9))+(e+5+ex.length);ws["!merges"]=["B1:D1","C2:C3","C7:C8",...[2,3,4,5,6,7,8,9].map(r=>`E${r}:G${r}`)].map(XLSX.utils.decode_range);
+ const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,"Sheet1");XLSX.writeFile(wb,M+"_Retention_Study.xlsx")}
+</script></body></html>
