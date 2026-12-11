@@ -19,6 +19,17 @@ export default async req=>{
   if(b.a==="cfg"){if(adm)return J(cfg);return J({regions:cfg.users[u].regions,active:cfg.active,archived:cfg.archived,map:cfg.map})}
   if(b.a==="month"){const z=await st.get("m_"+b.m);if(!z)return J({rows:[],cols:[]});const m=JSON.parse(z[0]=="{"?z:zlib.gunzipSync(Buffer.from(z,"base64")).toString());
     if(!adm){const ok=new Set(cfg.users[u].regions);m.rows=m.rows.filter(r=>ok.has(cfg.map[r.i]||r.r))}return J({z:zlib.gzipSync(JSON.stringify(m)).toString("base64")})}
+  const ld=async m=>{const z=await st.get("m_"+m);return z&&JSON.parse(z[0]=="{"?z:zlib.gunzipSync(Buffer.from(z,"base64")).toString())};
+  const okR=r=>adm||cfg.users[u].regions.includes(cfg.map[r.i]||r.r);
+  if(b.a==="pays"){const p=(await st.get("p_"+b.m,{type:"json"}))||[];return J(p.filter(okR))}
+  if(b.a==="pay"){const m=await ld(b.m);if(!m)return J({error:"Month not found"},404);
+    const row=m.rows.find(r=>r.b===b.bn&&r.c===b.cn);if(!row)return J({error:"Number not found"},404);
+    if(!okR(row))return J({error:"Not allowed for this region"},403);const L=row.s.length-1,amt=Number(b.amt);
+    if(L<0||row.s[L]!=="Suspended")return J({error:"This number is not currently Suspended"},400);
+    if(!(amt>0)||!/^\d{4}-\d\d-\d\d$/.test(b.dt||""))return J({error:"Enter a payment amount and date"},400);
+    const p=(await st.get("p_"+b.m,{type:"json"}))||[];row.s[L]="Active by us";row.ps=row.sd;
+    p.push({bn:row.b,cn:row.c,i:row.i,r:cfg.map[row.i]||row.r,l:row.l,amt,dt:b.dt,sd:row.sd,sa:row.sa,by:u,at:new Date().toISOString()});
+    await st.setJSON("p_"+b.m,p);await st.set("m_"+b.m,zlib.gzipSync(JSON.stringify(m)).toString("base64"));return J({ok:1})}
   if(!adm)return J({error:"Admin only"},403);
   if(b.a==="setcfg"){await st.setJSON("cfg",b.cfg);return J({ok:1})}
   if(b.a==="savemonth"){await st.set("m_"+b.m,b.z);return J({ok:1})}
